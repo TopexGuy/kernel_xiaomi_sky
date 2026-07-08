@@ -916,13 +916,13 @@ void walt_tunables(void)
 	int i;
 
 	for (i = 0; i < MAX_MARGIN_LEVELS; i++) {
-		sysctl_sched_capacity_margin_up_pct[i] = 95; /* ~5% margin */
-		sysctl_sched_capacity_margin_dn_pct[i] = 85; /* ~15% margin */
+		sysctl_sched_capacity_margin_up_pct[i] = 95;
+		sysctl_sched_capacity_margin_dn_pct[i] = 75;
 	}
 
 	sysctl_sched_group_upmigrate_pct = 100;
 
-	sysctl_sched_group_downmigrate_pct = 95;
+	sysctl_sched_group_downmigrate_pct = 85;
 
 	sysctl_sched_asym_cap_sibling_freq_match_pct = 100;
 
@@ -935,17 +935,21 @@ void walt_tunables(void)
 	sched_load_granule = DEFAULT_SCHED_RAVG_WINDOW / NUM_LOAD_INDICES;
 
 	for (i = 0; i < WALT_NR_CPUS; i++) {
-		sysctl_sched_coloc_busy_hyst_cpu[i] = 39000000;
+		sysctl_sched_coloc_busy_hyst_cpu[i] = 60000000;
 		sysctl_sched_coloc_busy_hyst_cpu_busy_pct[i] = 10;
-		sysctl_sched_util_busy_hyst_cpu[i] = 5000000;
-		sysctl_sched_util_busy_hyst_cpu_util[i] = 15;
+		sysctl_sched_util_busy_hyst_cpu[i] = 10000000;
+		sysctl_sched_util_busy_hyst_cpu_util[i] = 30;
 	}
 
-	sysctl_sched_coloc_busy_hyst_enable_cpus = 112;
+	sysctl_sched_coloc_busy_hyst_enable_cpus = 255;
 
 	sysctl_sched_util_busy_hyst_enable_cpus = 255;
 
 	sysctl_sched_coloc_busy_hyst_max_ms = 5000;
+
+	sysctl_sched_conservative_pl = 1;
+
+	sysctl_sched_coloc_downmigrate_ns = 100000000;
 
 	sched_ravg_window = DEFAULT_SCHED_RAVG_WINDOW;
 
