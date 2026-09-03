@@ -284,4 +284,8 @@ extern void nvt_esd_check_enable(uint8_t enable);
 
 int32_t nvt_set_pocket_palm_switch(uint8_t pocket_palm_switch);
 
+#if WAKEUP_GESTURE
+extern void nvt_ts_reapply_suspend_mode(bool proximity_enabled);
+#endif
+
 #endif /* _LINUX_NVT_TOUCH_H */

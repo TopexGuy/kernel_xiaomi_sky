@@ -222,6 +222,46 @@ static void nvt_enable_irq_wake(bool enable)
 	NVT_LOG("enable=%d, desc->depth=%d\n", enable, desc->depth);
 }
 
+#if WAKEUP_GESTURE
+/*
+ * Re-evaluate the touch IC mode while the panel is still off. Called when
+ * the proximity state flips during suspend so that:
+ *  - proximity enabled: stay responsive for proximity events (touches are
+ *    suppressed in the IRQ handler) and keep the IRQ as a wake source
+ *  - proximity disabled + gesture enabled: switch back to wakeup gesture
+ *    mode so DT2W keeps working after the proximity clears
+ *  - proximity disabled + gesture disabled: go to deep sleep like a normal
+ *    suspend
+ */
+void nvt_ts_reapply_suspend_mode(bool proximity_enabled)
+{
+	u8 buf[2] = {0};
+
+	if (!ts || bTouchIsAwake)
+		return;
+
+	buf[0] = EVENT_MAP_HOST_CMD;
+	if (proximity_enabled) {
+		nvt_irq_enable(true);
+		nvt_enable_irq_wake(true);
+		NVT_LOG("suspend active: proximity enabled, irq wake on\n");
+	} else if (g_gesture_flag) {
+		nvt_irq_enable(true);
+		buf[1] = 0x13;
+		CTP_SPI_WRITE(ts->client, buf, 2);
+		nvt_enable_irq_wake(true);
+		NVT_LOG("suspend active: re-enter wakeup gesture mode\n");
+	} else {
+		buf[1] = 0x11;
+		CTP_SPI_WRITE(ts->client, buf, 2);
+		nvt_irq_enable(false);
+		nvt_enable_irq_wake(false);
+		NVT_LOG("suspend active: enter deep sleep, irq wake off\n");
+	}
+}
+EXPORT_SYMBOL(nvt_ts_reapply_suspend_mode);
+#endif
+
 /*******************************************************
 Description:
 	Novatek touchscreen spi read/write core function.
@@ -1755,12 +1795,6 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	uint32_t pen_btn2 = 0;
 	uint32_t pen_battery = 0;
 
-#if WAKEUP_GESTURE
-	if (bTouchIsAwake == 0) {
-		pm_wakeup_event(&ts->input_dev->dev, 5000);
-	}
-#endif
-
 	mutex_lock(&ts->lock);
 
 	if (ts->pen_support)
@@ -1812,6 +1846,11 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 		goto XFER_ERROR; /* to skip point data parsing */
 	}
 
+	/* FTS pattern: proximity active during suspend → suppress all touches */
+	if ((bTouchIsAwake == 0) && (g_priximity_enable == 1)) {
+		goto XFER_ERROR;
+	}
+
 #if POINT_DATA_CHECKSUM
    if (POINT_DATA_LEN >= POINT_DATA_CHECKSUM_LEN) {
        ret = nvt_ts_point_data_checksum(point_data, POINT_DATA_CHECKSUM_LEN);
@@ -1823,6 +1862,7 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 
 #if WAKEUP_GESTURE
 	if (bTouchIsAwake == 0) {
+		pm_wakeup_event(&ts->input_dev->dev, 5000);
 		input_id = (uint8_t)(point_data[1] >> 3);
 		nvt_ts_wakeup_gesture_report(input_id, point_data);
 		mutex_unlock(&ts->lock);
@@ -2801,7 +2841,7 @@ static int32_t nvt_ts_suspend(struct device *dev)
 	msleep(250);
 
 #if WAKEUP_GESTURE
-	if (g_gesture_flag == false)
+	if ((g_gesture_flag == false) && (g_priximity_enable == 0))
 		nvt_irq_enable(false);
 #else
 	nvt_irq_enable(false);
@@ -2831,7 +2871,7 @@ static int32_t nvt_ts_suspend(struct device *dev)
 
 #if WAKEUP_GESTURE
 	//---write command to enter "wakeup gesture mode"---
-	if (g_gesture_flag == true) {
+	if ((g_gesture_flag == true) && (g_priximity_enable == 0)) {
 		buf[0] = EVENT_MAP_HOST_CMD;
 		buf[1] = 0x13;
 		CTP_SPI_WRITE(ts->client, buf, 2);
@@ -2840,11 +2880,18 @@ static int32_t nvt_ts_suspend(struct device *dev)
 		nvt_enable_irq_wake(true);
 
 		NVT_LOG("Enabled touch wakeup gesture\n");
-	} else { // WAKEUP_GESTURE
+	} else if (g_priximity_enable) {
+		// proximity active: keep the IC awake so proximity events keep
+		// flowing while suspended, touches are suppressed by the IRQ handler
+		nvt_enable_irq_wake(true);
+		NVT_LOG("proximity active during suspend, irq wake enabled\n");
+	} else { // WAKEUP_GESTURE - gesture OFF, no proximity
 		//---write command to enter "deep sleep mode"---
 		buf[0] = EVENT_MAP_HOST_CMD;
 		buf[1] = 0x11;
 		CTP_SPI_WRITE(ts->client, buf, 2);
+
+		NVT_LOG("Enter deep sleep (gesture=%d proximity=%d)\n", g_gesture_flag, g_priximity_enable);
 	}
 #endif // WAKEUP_GESTURE
 
@@ -2918,9 +2965,7 @@ static int32_t nvt_ts_resume(struct device *dev)
 
 
 
-	if (g_gesture_flag == true) {
-		nvt_enable_irq_wake(false);
-	}
+	nvt_enable_irq_wake(false);
 
 	nvt_irq_enable(true);
 
@@ -2986,11 +3031,8 @@ static int nvt_xiaomi_panel_notifier_callback(struct notifier_block *self, unsig
 	if (ts_data) {
 		if (event == XIAOMI_PANEL_EARLY_EVENT_BLANK) {
 			if (evdata->blank == XIAOMI_PANEL_BLANK_POWERDOWN) {
-				if(!g_priximity_enable){
 				NVT_LOG("g_priximity_enable is %d\n",g_priximity_enable);
 				nvt_ts_suspend(&ts->client->dev);
-				//queue_delayed_work(ts->wait_workqueue,&ts->suspend_work,msecs_to_jiffies(0));
-				}
 			}
 		} else if (event == XIAOMI_PANEL_NORMAL_EVENT_BLANK) {
 			if (evdata->blank == XIAOMI_PANEL_BLANK_UNBLANK) {

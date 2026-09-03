@@ -1344,6 +1344,10 @@ int32_t nvt_set_proximity_switch(uint8_t proximity_switch)
 		goto out;
 	}
 
+#if WAKEUP_GESTURE
+	nvt_ts_reapply_suspend_mode(g_priximity_enable != 0);
+#endif
+
 out:
 	NVT_LOG("--\n");
 	return ret;
