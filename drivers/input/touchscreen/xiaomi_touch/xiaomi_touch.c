@@ -216,8 +216,77 @@ struct device_attribute *attr, const char *buf, size_t count)
 }
 static DEVICE_ATTR(palm_sensor, (0664),
 		   palm_sensor_show, palm_sensor_store);
+
+static int xiaomi_touch_mode_show(struct device *dev, char *buf, int mode)
+{
+	struct xiaomi_touch_pdata *pdata = dev_get_drvdata(dev);
+	int values[VALUE_TYPE_SIZE] = {0};
+	int ret;
+
+	if (!pdata || !pdata->touch_data || !pdata->touch_data->getModeAll)
+		return -EINVAL;
+
+	mutex_lock(&xiaomi_touch_dev.mutex);
+	ret = pdata->touch_data->getModeAll(mode, values);
+	mutex_unlock(&xiaomi_touch_dev.mutex);
+	if (ret < 0)
+		return ret;
+
+	return snprintf(buf, PAGE_SIZE, "%d\n", values[0]);
+}
+
+static int xiaomi_touch_mode_store(struct device *dev, const char *buf,
+		size_t count, int mode)
+{
+	struct xiaomi_touch_pdata *pdata = dev_get_drvdata(dev);
+	unsigned int input;
+
+	if (!pdata || !pdata->touch_data || !pdata->touch_data->setModeValue)
+		return -EINVAL;
+
+	if (sscanf(buf, "%d", &input) < 1)
+		return -EINVAL;
+
+	mutex_lock(&xiaomi_touch_dev.mutex);
+	pdata->touch_data->setModeValue(mode, input);
+	mutex_unlock(&xiaomi_touch_dev.mutex);
+
+	pr_info("%s mode:%d value:%d\n", __func__, mode, input);
+	return count;
+}
+
+static ssize_t up_threshold_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	return xiaomi_touch_mode_show(dev, buf, Touch_UP_THRESHOLD);
+}
+
+static ssize_t up_threshold_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	return xiaomi_touch_mode_store(dev, buf, count, Touch_UP_THRESHOLD);
+}
+static DEVICE_ATTR(up_threshold, (0664),
+		   up_threshold_show, up_threshold_store);
+
+static ssize_t tolerance_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	return xiaomi_touch_mode_show(dev, buf, Touch_Tolerance);
+}
+
+static ssize_t tolerance_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	return xiaomi_touch_mode_store(dev, buf, count, Touch_Tolerance);
+}
+static DEVICE_ATTR(tolerance, (0664),
+		   tolerance_show, tolerance_store);
+
 static struct attribute *touch_attr_group[] = {
 	&dev_attr_palm_sensor.attr,
+	&dev_attr_up_threshold.attr,
+	&dev_attr_tolerance.attr,
 	NULL,
 };
 static const struct of_device_id xiaomi_touch_of_match[] = {
