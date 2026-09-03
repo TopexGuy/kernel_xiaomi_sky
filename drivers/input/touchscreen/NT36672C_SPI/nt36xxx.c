@@ -1795,6 +1795,22 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	uint32_t pen_btn2 = 0;
 	uint32_t pen_battery = 0;
 
+#if IS_ENABLED(CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE)
+	/* Deep-sleep (system suspend) race: the SPI controller is runtime
+	 * suspended once the SoC actually suspends. A wakeup gesture that
+	 * resumes the SoC will run this threaded IRQ before the SPI bus is
+	 * back, and spi_sync() then fails (-EACCES). Wait for the bus to
+	 * finish resuming before reading, same as the working FTS (FT8720)
+	 * PATCH_COMERR_PM path. */
+	if (ts->dev_pm_suspend) {
+		if (!wait_for_completion_timeout(&ts->dev_pm_suspend_completion,
+				msecs_to_jiffies(700))) {
+			NVT_ERR("bus did not resume from pm(deep), skip irq\n");
+			return IRQ_HANDLED;
+		}
+	}
+#endif
+
 	mutex_lock(&ts->lock);
 
 	if (ts->pen_support)
@@ -2225,6 +2241,11 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 		ret = -ENOMEM;
 		goto err_malloc_rbuf;
 	}
+
+#if IS_ENABLED(CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE)
+	ts->dev_pm_suspend = false;
+	init_completion(&ts->dev_pm_suspend_completion);
+#endif
 
     if (ts->ts_tp_class == NULL)
 #if IS_ENABLED(CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE)
@@ -2819,6 +2840,36 @@ static void nvt_ts_shutdown(struct spi_device *client)
 #endif
 }
 
+#if IS_ENABLED(CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE)
+/*******************************************************
+Description:
+	System (deep) suspend/resume callbacks. These let the touch
+	driver know the SoC is entering/leaving true suspend so the IRQ
+	handler can wait for the SPI bus to fully resume before reading
+	(after a wakeup gesture), avoiding spi_sync() -EACCES failures.
+*******************************************************/
+static int nvt_pm_suspend(struct device *dev)
+{
+	NVT_LOG("system enters pm(deep) suspend\n");
+	ts->dev_pm_suspend = true;
+	reinit_completion(&ts->dev_pm_suspend_completion);
+	return 0;
+}
+
+static int nvt_pm_resume(struct device *dev)
+{
+	NVT_LOG("system resumes from pm(deep) suspend\n");
+	ts->dev_pm_suspend = false;
+	complete_all(&ts->dev_pm_suspend_completion);
+	return 0;
+}
+
+static const struct dev_pm_ops nvt_dev_pm_ops = {
+	.suspend = nvt_pm_suspend,
+	.resume = nvt_pm_resume,
+};
+#endif
+
 /*******************************************************
 Description:
 	Novatek touchscreen driver suspend function.
@@ -3143,6 +3194,9 @@ static struct spi_driver nvt_spi_driver = {
 		.owner	= THIS_MODULE,
 #ifdef CONFIG_OF
 		.of_match_table = nvt_match_table,
+#endif
+#if IS_ENABLED(CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE)
+		.pm	= &nvt_dev_pm_ops,
 #endif
 	},
 };
