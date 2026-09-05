@@ -27,6 +27,9 @@
 #include <linux/suspend.h>
 #include <linux/vmalloc.h>
 #include <linux/android_debug_symbols.h>
+#ifdef CONFIG_SCHED_WALT
+#include <linux/sched/walt.h>
+#endif
 #ifdef CONFIG_QCOM_MINIDUMP_PSTORE
 #include <linux/math64.h>
 #include <linux/of.h>
@@ -719,9 +722,12 @@ static void md_dump_task_info(struct task_struct *task, char *status,
 		       " prio: %d aff: %*pb",
 		       task->prio, cpumask_pr_args(&task->cpus_mask));
 #ifdef CONFIG_SCHED_WALT
-	seq_buf_printf(md_runq_seq_buf, " enq: %lu wake: %lu sleep: %lu",
-		       task->wts.last_enqueued_ts, task->wts.last_wake_ts,
-		       task->wts.last_sleep_ts);
+	{
+		struct walt_task_struct *wts = (struct walt_task_struct *) task->android_vendor_data1;
+		seq_buf_printf(md_runq_seq_buf, " enq: %lu wake: %lu sleep: %lu",
+			       wts->last_enqueued_ts, wts->last_wake_ts,
+			       wts->last_sleep_ts);
+	}
 #endif
 	seq_buf_printf(md_runq_seq_buf,
 		       " vrun: %lu arr: %lu sum_ex: %lu\n",
